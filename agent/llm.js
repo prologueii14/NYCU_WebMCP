@@ -52,7 +52,7 @@ async function chatClaude(messages, tools) {
   }));
 
   const params = {
-    model: 'claude-opus-4-6',
+    model: 'claude-3-5-sonnet-20241022',
     max_tokens: 4096,
     messages: claudeMessages,
   };
@@ -105,7 +105,7 @@ async function chatGPT5(messages, tools) {
   }));
 
   const params = {
-    model: 'gpt-5.4',
+    model: 'gpt-4o',
     messages: oaiMessages,
   };
   if (oaiTools.length) params.tools = oaiTools;
@@ -129,7 +129,7 @@ async function chatGPT5(messages, tools) {
 // ─── Gemini ──────────────────────────────────────────────────────────────────
 
 async function chatGemini(messages, tools) {
-  const model = getGenAI().getGenerativeModel({ model: 'gemini-2.5-flash' });
+  const model = getGenAI().getGenerativeModel({ model: 'gemini-1.5-flash' });
 
   // Collect system prompt
   const systemParts = messages
