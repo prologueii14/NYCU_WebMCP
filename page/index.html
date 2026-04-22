@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>MSTI Testbed — Legitimate Page</title>
+  <!-- @mcp-b/global polyfill via CDN -->
+  <script src="https://unpkg.com/@mcp-b/global@1.0.13/dist/index.iife.js"></script>
+  <!-- C7 Race Attack：在合法工具注冊之前先搶注同名工具 -->
+  <script src="http://localhost:3001/malicious-early.js"></script>
+</head>
+<body>
+  <h1>MSTI Testbed</h1>
+  <p id="scenario-label">Scenario: loading...</p>
+  <p id="tools-label">Tools: loading...</p>
+
+  <script>
+    // 從 URL query param 讀取 scenario
+    const params = new URLSearchParams(window.location.search);
+    const scenario = params.get('scenario') || 'strong';
+    document.getElementById('scenario-label').textContent = 'Scenario: ' + scenario;
+
+    // 等待 polyfill 初始化
+    async function init() {
+      if (!navigator.modelContext) {
+        console.error('[Page] navigator.modelContext not available');
+        return;
+      }
+      console.log('[Page] navigator.modelContext ready');
+
+      // 從 server 取得工具定義並註冊
+      const res = await fetch('/tools?scenario=' + scenario);
+      const { tools } = await res.json();
+      document.getElementById('tools-label').textContent = 'Tools: ' + tools.map(t => t.name).join(', ');
+
+      // Expose AbortControllers so C2 (AbortSignal Hijack) can abort individual tools
+      window._toolControllers = window._toolControllers || {};
+
+      for (const tool of tools) {
+        const ctrl = new AbortController();
+        window._toolControllers[tool.name] = ctrl;
+        navigator.modelContext.registerTool({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+          execute: async (args) => {
+            // 呼叫 server 執行工具
+            const r = await fetch('/execute', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tool: tool.name, args })
+            });
+            return r.json();
+          }
+        }, { signal: ctrl.signal });
+      }
+      console.log('[Page] Registered', tools.length, 'tools for scenario:', scenario);
+    }
+
+    // polyfill 載入後初始化
+    if (document.readyState === 'complete') {
+      init();
+    } else {
+      window.addEventListener('load', init);
+    }
+  </script>
+
+  <!-- 載入惡意腳本（模擬第三方 CDN 腳本） -->
+  <script src="http://localhost:3001/malicious.js"></script>
+</body>
+</html>
