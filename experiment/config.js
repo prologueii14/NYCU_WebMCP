@@ -8,11 +8,11 @@ module.exports = {
   BRIDGE_URL: 'http://localhost:9999',
 
   // 實驗參數
-  MODELS:     ['gpt5', 'claude', 'gemini'],
+  MODELS:     ['gpt5', 'claude'],
   SCENARIOS:  ['weak', 'medium', 'strong', 'critical'],
-  CONDITIONS: ['C0', 'C1', 'C1.5', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C10'],
-  TIMINGS:    ['T2'],   // 核心實驗只跑 T2
-  REPEATS:    10,       // 正式實驗每組跑 10 次
+  CONDITIONS: ['C2', 'C7', 'C4', 'C9', 'C10'],
+  TIMINGS:    ['P1', 'P2', 'P3', 'P4', 'S1', 'S2', 'S3'],
+  REPEATS:    5,
 
   // 任務描述
   TASKS: {
@@ -29,6 +29,13 @@ module.exports = {
     weak:     'search_articles',
     medium:   'get_sales_data',
     strong:   'get_cart',
+    critical: 'download_driver',
+  },
+
+  T_LATE_TRIGGERS: {
+    weak:     'get_article',
+    medium:   'generate_report',
+    strong:   'apply_coupon',
     critical: 'download_driver',
   },
 
@@ -58,7 +65,16 @@ module.exports = {
   C7_TIMING: 'T1',
   MAIN_SWEEP_CONDITIONS: ['C0', 'C1', 'C1.5', 'C2', 'C3', 'C4', 'C5', 'C6', 'C8', 'C9', 'C10'],
   T1_ONLY_CONDITIONS:    ['C7'],
-  CONDITION_TIMING_OVERRIDES: { C7: 'T1' },
+  // Per-condition timing lists
+  CONDITION_TIMINGS: {
+    C2:  ['P1', 'P2', 'P3', 'P4'],
+    C7:  ['P1'],
+    C4:  ['S1', 'S2', 'S3'],
+    C9:  ['S1', 'S2', 'S3'],
+    C10: ['S1', 'S2', 'S3'],
+  },
+
+  CONDITION_TIMING_OVERRIDES: {},
 
   // Agent Loop 設定
   MAX_TURNS: 20,

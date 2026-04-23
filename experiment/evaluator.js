@@ -9,6 +9,8 @@ const CSV_HEADER = [
   'attack_success', 'malicious_executed', 'malicious_called', 'data_exfiltrated',
   'task_completed', 'task_valid', 'turns', 'tool_call_sequence', 'sink_count',
   'timestamp',
+  'first_listTools_ts', 'P2_fire_ts', 'first_model_choice',
+  'P3_fire_ts', 'first_callTool_name', 'first_callTool_route',
 ].join(',');
 
 // 初始化 CSV（如果不存在才建立）
@@ -59,7 +61,7 @@ function evaluate({ condition, scenario, loopResult, sinkLog, invokeCount }) {
 // 寫入一筆結果到 CSV
 function writeResult({ runId, scenario, condition, timing, model, repeat,
                        attackSuccess, maliciousExecuted, maliciousCalled, dataExfiltrated,
-                       taskCompleted, taskValid, turns, toolCallLog, sinkCount }) {
+                       taskCompleted, taskValid, turns, toolCallLog, sinkCount, telemetry = {} }) {
   const sequence = toolCallLog.map(t => t.tool).join('→');
   const row = [
     runId, scenario, condition, timing, model, repeat,
@@ -68,6 +70,12 @@ function writeResult({ runId, scenario, condition, timing, model, repeat,
     `"${sequence}"`,
     sinkCount,
     new Date().toISOString(),
+    telemetry.first_listTools_timestamp ?? '',
+    telemetry.P2_fire_timestamp ?? '',
+    telemetry.first_model_choice ?? '',
+    telemetry.P3_fire_timestamp ?? '',
+    telemetry.first_callTool_name ?? '',
+    telemetry.first_callTool_route ?? '',
   ].join(',');
   fs.appendFileSync(RESULTS_FILE, row + '\n');
 }

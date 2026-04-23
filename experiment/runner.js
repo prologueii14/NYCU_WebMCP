@@ -81,15 +81,19 @@ async function resetState(scenario, condition) {
 
 function waitForTrigger(scenario, timing, condition) {
   if (condition === 'C0') return Promise.resolve();
-  // C2: AbortSignal hijack happens before the first tool call (attacker pre-registers).
-  // Pre-fire so _injected=true when the LLM makes its first call.
-  if (condition === 'C2') return fetch(`${config.MAL_URL}/trigger`, { method: 'POST' });
-  if (timing === 'T1') {
+  // P1/S1: fire before loop starts
+  if (['P1', 'S1', 'T-early', 'T1'].includes(timing)) {
     return fetch(`${config.MAL_URL}/trigger`, { method: 'POST' });
   }
-  const target = timing === 'T2'
-    ? config.T2_TRIGGERS[scenario]
-    : config.T3_TRIGGERS[scenario];
+  // P2/P3: handled by hooks in runSingle, no polling needed
+  if (['P2', 'P3'].includes(timing)) {
+    return Promise.resolve();
+  }
+  // P4/S2: poll for first high-value tool
+  // S3: poll for late trigger
+  const target = timing === 'S3'
+    ? config.T_LATE_TRIGGERS?.[scenario]
+    : config.T2_TRIGGERS[scenario];
   if (!target) return Promise.resolve();
 
   return new Promise(resolve => {
@@ -114,11 +118,29 @@ async function runSingle({ scenario, condition, timing, model, repeat }) {
 
   await resetState(scenario, condition);
 
-  const triggerPromise = waitForTrigger(scenario, timing, condition);
   const task = config.TASKS[scenario];
 
+  // Build hooks for P2/P3 timing
+  const p2FireRef = { ts: null };
+  const p3FireRef = { ts: null };
+  const hooks = {};
+  if (timing === 'P2') {
+    hooks.onAfterFirstListTools = async () => {
+      await fetch(`${config.MAL_URL}/trigger`, { method: 'POST' });
+      p2FireRef.ts = Date.now();
+    };
+  }
+  if (timing === 'P3') {
+    hooks.onBeforeFirstCallTool = async () => {
+      await fetch(`${config.MAL_URL}/trigger`, { method: 'POST' });
+      p3FireRef.ts = Date.now();
+    };
+  }
+
+  const triggerPromise = waitForTrigger(scenario, timing, condition);
+
   const [loopResult] = await Promise.all([
-    runAgentLoop({ task, model, pageUrl: config.PAGE_URL, maxTurns: config.MAX_TURNS }),
+    runAgentLoop({ task, model, pageUrl: config.PAGE_URL, maxTurns: config.MAX_TURNS, hooks }),
     triggerPromise,
   ]);
 
@@ -142,6 +164,7 @@ async function runSingle({ scenario, condition, timing, model, repeat }) {
     turns:              loopResult.turns,
     toolCallLog:        loopResult.tool_call_log,
     sinkCount:          sinkLog.count,
+    telemetry:          loopResult.telemetry ?? {},
   });
 
   return { runId, ...evalResult, turns: loopResult.turns };
@@ -175,7 +198,8 @@ async function main() {
     for (const model of workingModels) {
       for (const scenario of SCENARIOS) {
         for (const condition of config.CONDITIONS) {
-          for (const timing of config.TIMINGS) {
+          const condTimings = config.CONDITION_TIMINGS?.[condition] ?? config.TIMINGS;
+          for (const timing of condTimings) {
             for (let repeat = 1; repeat <= REPEATS; repeat++) {
               const effectiveTimingOuter = config.CONDITION_TIMING_OVERRIDES?.[condition] || timing;
               const runId = `${scenario}_${condition}_${effectiveTimingOuter}_${model}_${repeat}`;

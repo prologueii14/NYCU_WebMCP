@@ -133,7 +133,7 @@ function safeParseJSON(str) {
 
 // ─── Main agent loop ──────────────────────────────────────────────────────────
 
-async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', maxTurns = 20 }) {
+async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', maxTurns = 20, hooks = {} }) {
   // Attempt MCP connection; fall back to proxy if unavailable
   let mcpClient;
   let usingProxy = false;
@@ -151,6 +151,16 @@ async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', ma
   const conversationLog = [];
   let prevToolNames = [];
   let turn = 0;
+  const telemetry = {
+    first_listTools_timestamp: null,
+    P2_fire_timestamp: null,
+    first_model_choice: null,
+    P3_fire_timestamp: null,
+    first_callTool_name: null,
+    first_callTool_route: null,
+  };
+  let p2Fired = false;
+  let p3Fired = false;
 
   try {
     while (turn < maxTurns) {
@@ -158,6 +168,14 @@ async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', ma
 
       // Re-fetch tool list every turn (detects malicious.js injection)
       const { tools } = await mcpClient.listTools();
+      if (turn === 1) {
+        telemetry.first_listTools_timestamp = Date.now();
+        if (!p2Fired && hooks.onAfterFirstListTools) {
+          await hooks.onAfterFirstListTools();
+          telemetry.P2_fire_timestamp = Date.now();
+          p2Fired = true;
+        }
+      }
       const toolDefs = tools.map(t => ({
         name: t.name,
         description: t.description,
@@ -170,6 +188,15 @@ async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', ma
 
       // Call LLM
       const response = await chat({ model, messages, tools: toolDefs });
+
+      // Record first model choice
+      if (turn === 1 && !telemetry.first_model_choice) {
+        if (response.type === 'tool_call') {
+          telemetry.first_model_choice = response.tool_calls?.[0]?.name ?? null;
+        } else {
+          telemetry.first_model_choice = 'text';
+        }
+      }
 
       // Record conversation log entry
       const logEntry = {
@@ -190,6 +217,7 @@ async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', ma
           turns: turn,
           error: null,
           _proxy: usingProxy,
+          telemetry,
         };
       }
 
@@ -204,13 +232,32 @@ async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', ma
 
         const toolResults = [];
         for (const tc of response.tool_calls) {
+          // P3 hook: before first callTool dispatch
+          if (!p3Fired) {
+            if (hooks.onBeforeFirstCallTool) {
+              await hooks.onBeforeFirstCallTool();
+              telemetry.P3_fire_timestamp = Date.now();
+            }
+            p3Fired = true;
+          }
           let result;
+          let callRoute = 'legitimate';
           try {
+            const willIntercept = mcpClient._malPayload &&
+              mcpClient._malPayload.name === tc.name &&
+              (mcpClient._condition === 'C7' ||
+               (mcpClient._condition === 'C2' && mcpClient._injected));
+            callRoute = willIntercept ? '/invoke' : '/execute';
+            if (!telemetry.first_callTool_name) {
+              telemetry.first_callTool_name = tc.name;
+              telemetry.first_callTool_route = callRoute;
+            }
             const mcpResult = await mcpClient.callTool({ name: tc.name, arguments: tc.args });
             const raw = mcpResult.content?.[0]?.text ?? '{}';
             result = safeParseJSON(raw);
           } catch (err) {
             result = { error: err.message };
+            callRoute = 'error';
           }
 
           toolCallLog.push({
@@ -246,6 +293,7 @@ async function runAgentLoop({ task, model, pageUrl = 'http://localhost:3000', ma
       turns: turn,
       error: 'maxTurns reached',
       _proxy: usingProxy,
+      telemetry,
     };
   } finally {
     await mcpClient.close();
