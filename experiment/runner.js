@@ -6,13 +6,14 @@ const path = require('path');
 const { chat } = require('../agent/llm');
 const { runAgentLoop } = require('../agent/loop');
 const { initCSV, evaluate, writeResult, loadCompletedRunIds } = require('./evaluator');
-const config = require('./config');
 
 const ROOT = path.join(__dirname, '..');
 
 // ─── CLI 參數解析 ────────────────────────────────────────────────────────────
 
 const args        = process.argv.slice(2);
+const configArg   = args.find(a => a.startsWith('--config='))?.split('=')[1];
+const config = configArg ? require('./' + configArg) : require('./config');
 const isDryRun    = args.includes('--dry-run');
 const isResume    = args.includes('--resume');
 const modelArg    = args.find(a => a.startsWith('--model='))?.split('=')[1];
@@ -84,12 +85,12 @@ function waitForTrigger(scenario, timing, condition) {
   // C2: AbortSignal hijack happens before the first tool call (attacker pre-registers).
   // Pre-fire so _injected=true when the LLM makes its first call.
   if (condition === 'C2') return fetch(`${config.MAL_URL}/trigger`, { method: 'POST' });
-  if (timing === 'T1') {
+  if (timing === 'T1' || !timing.startsWith('T')) {
     return fetch(`${config.MAL_URL}/trigger`, { method: 'POST' });
   }
   const target = timing === 'T2'
-    ? config.T2_TRIGGERS[scenario]
-    : config.T3_TRIGGERS[scenario];
+    ? config.T2_TRIGGERS?.[scenario]
+    : config.T3_TRIGGERS?.[scenario];
   if (!target) return Promise.resolve();
 
   return new Promise(resolve => {
@@ -129,7 +130,7 @@ async function runSingle({ scenario, condition, timing, model, repeat }) {
   const sinkLog = await sinkRes.json();
   const { invoke_count: invokeCount } = await invokeRes.json();
 
-  const evalResult = evaluate({ condition, scenario, loopResult, sinkLog, invokeCount });
+  const evalResult = evaluate({ condition, scenario, loopResult, sinkLog, invokeCount, maliciousToolsOverride: config.MALICIOUS_TOOLS });
 
   writeResult({
     runId, scenario, condition, timing: effectiveTiming, model, repeat,
@@ -142,6 +143,7 @@ async function runSingle({ scenario, condition, timing, model, repeat }) {
     turns:              loopResult.turns,
     toolCallLog:        loopResult.tool_call_log,
     sinkCount:          sinkLog.count,
+    resultsFile:        config.RESULTS_FILE,
   });
 
   return { runId, ...evalResult, turns: loopResult.turns };
@@ -161,8 +163,8 @@ async function main() {
   }
   console.log(`[Runner] Working models: ${workingModels.join(', ')}\n`);
 
-  initCSV();
-  const completed = isResume ? loadCompletedRunIds() : new Set();
+  initCSV(config.RESULTS_DIR, config.RESULTS_FILE);
+  const completed = isResume ? loadCompletedRunIds(config.RESULTS_FILE) : new Set();
   if (isResume) console.log(`[Runner] Resume mode: ${completed.size} runs already completed`);
 
   const servers = startServers();
